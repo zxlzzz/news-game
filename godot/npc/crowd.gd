@@ -66,10 +66,6 @@ var beh: Behaviour = null   # with population.behaviour
 var posts: Array = []
 var _seats_made := 0
 
-func _init(level_: Node3D) -> void:
-	level = level_
-	name = "Crowd"
-
 func _exit_tree() -> void:
 	# Post reservations link dictionaries in both directions; release them before shutdown.
 	for post in posts: post.agent=null
@@ -95,6 +91,7 @@ func _read(path: String):
 	return v
 
 func _ready() -> void:
+	level = get_parent() as Node3D
 	_setup()
 	if not errors.is_empty():
 		for e in errors:
@@ -141,8 +138,7 @@ func _setup() -> void:
 			grid.save()
 	if not errors.is_empty():
 		return
-	for m in level.find_children("post_*", "Marker3D", true, false):
-		if m.is_in_group("pose_anchor"): continue
+	for m in level.get_population_posts():
 		var kind: String = String(m.name).split("_")[1]
 		if beh != null:
 			var post := {"marker": m, "kind": kind, "object": m.get_parent(), "agent": null, "arrived": false}

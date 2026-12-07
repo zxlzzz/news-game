@@ -1,6 +1,6 @@
 # godot/ — 游戏工程（Godot 4.7.2，Forward+）
 
-Project documentation is grouped in [docs/README.md](../docs/README.md). The independent [text-NPC behavior prototype](../docs/behavior-system/README.md) has implementation reports; it does not yet supply animated street-NPC integration.
+工程文档入口见 [docs/README.md](../docs/README.md)。[文字 NPC demo](../docs/behavior-system/README.md) 独立运行。
 
 场景规格见仓库 `docs/scenes/scene_spec.md`，模型要求见 `docs/asset-production/models/模型制作说明.md`（依据 `docs/asset-production/models/建模规范与参数.md`），要做的素材见 `docs/asset-production/素材清单.md`。
 2026-09-23 起取代 `sth/godot-npc/`（已删除，历史在 git 里）。

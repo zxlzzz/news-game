@@ -25,6 +25,14 @@
 
 布局不拆：物件是摆在某条地面带上的，拆开后改了带宽，另一个文件里的物件会悄悄错位。
 
+### 人群场景接口
+
+`Level.population_scene` 是关卡启动时使用的人群 `PackedScene`，默认是 `res://npc/crowd.tscn`。`spawn_population = false` 时跳过人群创建。要换实现，在关卡里指定另一个人群场景，或在代码中实例化关卡后、把它加入场景树前设置这个属性。
+
+人群场景以 `Node3D` 为根，由 `Level` 作为直接父节点挂载。此时道路已合并，物件网格还在，可以用关卡的 `slot_map` 和场景几何构建 `WalkGrid`。人数配置来自 `Level.population`，交互点通过 `Level.get_population_posts()` 取得。返回值是带世界坐标和朝向的 `Marker3D`，已排除仅供摆姿势用的锚点。所选的人群场景负责建立人群和推进其状态。
+
+独立的文字 demo 仍从 `demo.json` 搭建测试地图、人物和事件。将来要让它在正式关卡里运行，需要提供读取上述场景数据的人群场景，再赋给 `population_scene`。
+
 ### 地面带
 
 `level.tscn` 里放一个编辑器里也会运行的脚本节点（`@tool`）。它的属性是一串带，每条带写宽度和材质名（例如 road 7 米、sidewalk 3 米、grass），外加整条的长度。这个节点生成地面网格，改了属性编辑器里立刻重建。

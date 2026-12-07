@@ -1,14 +1,13 @@
 ## Root node of every scenes/<name>/level.tscn (scene_spec.md §1). The level file holds the
 ## ground bands and object instances and points at a palette, a view and a population.
 ## When the game runs this script checks the scene rules, derives what the files do not say
-## (size jitter, the people: npc/crowd.gd), applies the ink look, then adds the view, environment
+## (size jitter, the configured population scene), applies the ink look, then adds the view, environment
 ## and corner tint.
 ## Nothing here runs in the editor: there the models show with their own materials.
 class_name Level
 extends Node3D
 
 const InkBuilder := preload("res://style/ink_builder.gd")
-const Crowd := preload("res://npc/crowd.gd")
 const GRADE_SHADER := preload("res://style/grade.gdshader")
 const SLOTS: SlotDefs = preload("res://core/slots.tres")
 const STYLE: StyleParams = preload("res://core/style.tres")
@@ -22,10 +21,13 @@ const LEVEL_PARAMS := "res://core/level-params.json"
 @export var palette: ScenePalette
 @export var view: PackedScene
 @export var population: Population
+## Instanced as a direct child before the static meshes are merged. Its root must be a Node3D.
+@export var population_scene: PackedScene = preload("res://npc/crowd.tscn")
 ## Static object-only scenes skip both roaming people and automatic post occupants.
 @export var spawn_population := true
 ## Third-party material name -> slot, from core/material_maps (read by the look and by core/walk_grid.gd).
 var slot_map: Dictionary
+var _population_root: Node3D
 
 func _ready() -> void:
 	var errors: Array[String] = []
@@ -48,7 +50,15 @@ func _ready() -> void:
 	# People before the look: riders bring vehicle models that need the ink look too.
 	# (Their stick figures have no mesh until their first frame, so the look pass skips them.)
 	if spawn_population:
-		add_child(Crowd.new(self))
+		var instance := population_scene.instantiate()
+		_population_root = instance as Node3D
+		if _population_root == null:
+			if instance != null:
+				instance.free()
+			push_error("Level %s: population_scene must have a Node3D root" % name)
+			get_tree().quit(1)
+			return
+		add_child(_population_root)
 	if lp.mergeTile > 0:
 		_merge_static(self, lp.mergeTile)
 		for c in get_children():
@@ -59,7 +69,17 @@ func _ready() -> void:
 	_add_environment()
 	_add_corner_tint()
 
+## World-space interaction markers on scene objects. Pose-only anchors belong to animation setup.
+func get_population_posts() -> Array[Marker3D]:
+	var posts: Array[Marker3D] = []
+	for marker in find_children("post_*", "Marker3D", true, false):
+		if not marker.is_in_group(&"pose_anchor"):
+			posts.append(marker as Marker3D)
+	return posts
+
 func _check(errors: Array[String]) -> void:
+	if spawn_population and (population_scene == null or not population_scene.can_instantiate()):
+		errors.append("population_scene must be instantiable when spawn_population is enabled")
 	if palette == null or view == null or population == null:
 		errors.append("palette, view and population must all be set")
 		return
@@ -179,7 +199,9 @@ func _merge_static(parent: Node3D, tile: float) -> void:
 	var to_parent := parent.global_transform.affine_inverse()
 	var sources: Array[MeshInstance3D] = []
 	for c in parent.get_children():
-		if not (c is Node3D) or c is GroundStrip or c.get_script() != null or c.name in [&"Crowd", &"Roads"] 				or c.is_in_group(&"backdrop") or c.is_in_group(&"ground"):
+		if (not (c is Node3D) or c is GroundStrip or c.get_script() != null
+				or c == _population_root or c.name == &"Roads"
+				or c.is_in_group(&"backdrop") or c.is_in_group(&"ground")):
 			continue
 		_mesh_instances(c, sources)
 	for mi in sources:

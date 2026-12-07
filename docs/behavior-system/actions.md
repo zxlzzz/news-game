@@ -1,8 +1,8 @@
 # 底层动作清单
 
-2026-10-18 的第一版动作盘点，2026-10-19 仅同步与执行设计方案直接冲突的声明。只有 Markdown，没有新增素材、运行数据或播放代码。先读 [主文档](execution-plan.md)，再查本表及 [高层行为盘点](behaviors.md)。
+2026-10-18 的第一版动作盘点，2026-10-19 仅同步与执行设计方案直接冲突的声明。只有 Markdown，没有新增素材、运行数据或播放代码。先读 [文字 NPC demo](README.md)，再查本表及 [高层行为盘点](behaviors.md)。
 
-使用方式以 [主文档](execution-plan.md) 为准。本表是盘点，不是必须全部实现的前置清单。复用 once／hold 等共用动作声明即可支持普通一行行为；有物件效果、分支或真实配合才补相应语义。启用动作必须有定义，但可以未绑定素材；明确停用和 TODO 不伪装成已完成。
+使用方式以 [文字 NPC demo](README.md) 为准。本表是盘点，不是必须全部实现的前置清单。复用 once／hold 等共用动作声明即可支持普通一行行为；有物件效果、分支或真实配合才补相应语义。启用动作必须有定义，但可以未绑定素材；明确停用和 TODO 不伪装成已完成。
 
 ## 怎样使用这份清单
 
@@ -341,7 +341,7 @@
 
 ## 12. Third-batch executable semantics and binding corrections
 
-The inventory above retains source correspondences. The current allowed posture/hand contract is in `table.json`; every declaration and source reference is audited in [catalog-audit-3.md](catalog-audit-3.md) and [asset-audit-3.json](asset-audit-3.json). A known source is not an unconditional binding. Text-only actions can have an explicit missing clip; they must not silently play a different source.
+The inventory above retains source correspondences. The current posture and hand requirements are in [table.json](../../godot/npc/text_behavior/table.json). A known source is not an unconditional binding. Text-only actions can have an explicit missing clip; they must not silently play a different source.
 
 | Action ID | Text semantics / actual-state requirement | Binding or material need |
 |---|---|---|
@@ -384,8 +384,6 @@ The manufactured fall uses the face-up `lying` state and references `fall_back` 
 
 ## Batch 4 support and connection contracts / material requests
 
-Every action, including existing declarations, is preserved with source text, setup,
-posture/hand constraints and exact declaration location in [asset-audit-4.json](asset-audit-4.json).
 `supported_seated`, `hanging` and `inverted` are distinct support poses. They never
 give a standing or ordinary chair clip additional permission. All support-contact
 actions require empty hands: gripping an external handle is a device contact,
@@ -417,8 +415,7 @@ not authorize creating clips, altering clip-setup or changing playback code.
 
 Six behavior rows are enabled; all90 prior enabled declarations and135 prior
 actions stay unchanged. These12 additions are ordinary action/preparation
-declarations, not12 scored behaviors. Standing remains standing. Material/state
-audit for every declaration: [asset-audit-5.json](asset-audit-5.json).
+declarations, not12 scored behaviors. Standing remains standing.Runtime declarations are in [table.json](../../godot/npc/text_behavior/table.json).
 
 | Action | Posture / hand contract | Material and missing work |
 |---|---|---|

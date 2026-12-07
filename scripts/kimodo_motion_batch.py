@@ -419,8 +419,13 @@ def main():
                 (folder / 'meta.json').write_text(json.dumps(meta, indent=2))
                 print('DONE ' + name, flush=True)
                 continue
-            metrics = inspect_motion(folder, names, parents)
-            print('DONE ' + name + ' ' + json.dumps(metrics), flush=True)
+            # A generated folder holds only candidates/s<seed>/; an installed take holds motion.npz itself.
+            takes = [folder] if (folder / 'motion.npz').exists() else sorted((folder / 'candidates').glob('s*'))
+            if not takes:
+                raise FileNotFoundError(f'No motion.npz or candidates in {folder}')
+            for take in takes:
+                metrics = inspect_motion(take, names, parents)
+                print('DONE ' + name + ' ' + take.name + ' ' + json.dumps(metrics), flush=True)
         except EOFError:
             break
         except Exception:

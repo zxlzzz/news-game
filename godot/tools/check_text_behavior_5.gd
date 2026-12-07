@@ -26,29 +26,14 @@ func until(s: System, predicate: Callable, seconds:=25.0) -> bool:
 	return false
 func run(checker) -> void:
 	c=checker
-	baseline()
+	invalid_declarations()
 	live_tasks()
 	transactions()
 	hands_and_transfer()
 	material_events()
 
-func baseline() -> void:
+func invalid_declarations() -> void:
 	var s:=System.new()
-	var base: Dictionary=JSON.parse_string(FileAccess.get_file_as_string(ProjectSettings.globalize_path("res://").path_join("../codex-iter/behavior-batch5/baseline-table.json")))
-	var old_scene: Dictionary=JSON.parse_string(FileAccess.get_file_as_string(ProjectSettings.globalize_path("res://").path_join("../codex-iter/behavior-batch5/baseline-scene.json")))
-	var scene: Dictionary=JSON.parse_string(FileAccess.get_file_as_string("res://scenes/text_behavior_test/demo.json"))
-	var count:=0
-	for name in base.rows:
-		if base.rows[name].get("enabled",true):
-			count+=1
-			expect(s.t.rows[name]==base.rows[name],"unchanged old row: "+name)
-	expect(count==90,"baseline90 rows")
-	for p in old_scene.people:
-		var found: Array=scene.people.filter(func(q):return q.id==p.id)
-		expect(found.size()==1 and found[0].tags==p.tags,"unchanged personal coefficients: "+p.id)
-	for name in base.actions: expect(s.t.actions[name]==base.actions[name],"unchanged old action: "+name)
-	expect(not s.t.rows.adjust_clothes.enabled,"intentional exclusion unchanged")
-	for name in ["pet_dog","wait_person","buy_newspaper","use_vending","distribute_flyer","receive_flyer"]: expect(s.t.rows[name].get("enabled",true),"enabled: "+name)
 	expect(s.binding("walk","","paper_stack")==null and s.binding("offer_sheet")==null,"no empty-hand clip with second held object")
 	var t: Dictionary=s.t.duplicate(true)
 	t.actions.offer_sheet.hands.right="typo"

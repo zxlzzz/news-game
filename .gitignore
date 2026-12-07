@@ -70,12 +70,8 @@ research/*/road_slopes.png
 /.codex/
 
 # Local research mixes native human skeletons, third-party sources and renders.
-# Publish only the reviewed code/configuration and declarative test baselines below.
+# Publish only the reviewed code/configuration below.
 /codex-iter/*
-!/codex-iter/behavior-batch5/
-/codex-iter/behavior-batch5/*
-!/codex-iter/behavior-batch5/baseline-scene.json
-!/codex-iter/behavior-batch5/baseline-table.json
 !/codex-iter/mapping-analysis/
 /codex-iter/mapping-analysis/*
 !/codex-iter/mapping-analysis/v10/

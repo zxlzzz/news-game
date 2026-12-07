@@ -250,7 +250,7 @@ func build_view(strip: Node3D) -> void:
 	var layer := CanvasLayer.new()
 	add_child(layer)
 	var title := Label.new()
-	title.text = "文字 NPC 第四批  |  空格：暂停  R：重来  T：制造跌倒  滚轮：缩放  拖动：平移  F：复位\n移动支撑 · 出租车响应 · 器械／承重 · 路线门 · 持续通话 · 原有交谈、棋桌、摊位"
+	title.text = "文字 NPC Demo  |  空格：暂停  R：重来  T：制造跌倒  滚轮：缩放  拖动：平移  F：复位\n移动支撑 · 出租车响应 · 器械／承重 · 路线门 · 持续通话 · 原有交谈、棋桌、摊位"
 	title.add_theme_font_size_override("font_size", config.view.title_size)
 	title.add_theme_color_override("font_color", Color(config.view.text_color))
 	title.position = Vector2(16, 12)
