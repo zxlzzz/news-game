@@ -80,14 +80,19 @@ research/*/road_slopes.png
 !/codex-iter/mapping-analysis/v10/PROGRESS.md
 !/codex-iter/mapping-analysis/v10/AUDIT-R7.md
 !/codex-iter/mapping-analysis/v10/REVIEW.html
+!/codex-iter/mapping-analysis/v10/anatomical_face_chart.py
 !/codex-iter/mapping-analysis/v10/bvh_source.py
 !/codex-iter/mapping-analysis/v10/check_review.js
+!/codex-iter/mapping-analysis/v10/head_features.py
 !/codex-iter/mapping-analysis/v10/mapper.py
 !/codex-iter/mapping-analysis/v10/measure.py
+!/codex-iter/mapping-analysis/v10/optional_geometry.py
 !/codex-iter/mapping-analysis/v10/params.json
 !/codex-iter/mapping-analysis/v10/reference.json
 !/codex-iter/mapping-analysis/v10/render.py
 !/codex-iter/mapping-analysis/v10/render_vm.py
 !/codex-iter/mapping-analysis/v10/run.py
 !/codex-iter/mapping-analysis/v10/sources.py
+!/codex-iter/mapping-analysis/v10/import-tool/
+/codex-iter/mapping-analysis/v10/import-tool/out/
 

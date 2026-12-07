@@ -1,6 +1,8 @@
 """V10: simultaneous, continuous relational fitting with elastic line lengths.
 
-Only source coordinates, sample rate and one global parameter set enter map_motion.
+Source coordinates, sample rate and global parameters enter map_motion.
+Optional source-observed held features transfer to anatomical head landmarks
+inside the same solve, with a soft wrist joint and unchanged item/grasp.
 There are no action identifiers, contact states, IK branches or pose-mode switches.
 """
 import numpy as np
@@ -86,7 +88,7 @@ def extract(s,fps,P):
     eye=(s[:,J['LeftEye']]+s[:,J['RightEye']])/2;front=np.maximum(rh,np.abs(np.sum((eye-hc)*SF[:,:,2],-1)))
     radii=np.stack([rh,rh,front],-1)
     arm=np.mean([np.linalg.norm(s[:,J[sd+'ForeArm']]-s[:,J[sd+'Arm']],axis=-1)+np.linalg.norm(palms[:,j]-s[:,J[sd+'ForeArm']],axis=-1) for j,sd in enumerate(['Left','Right'])],axis=0)
-    head=[];body=[];opposite=[]
+    head=[];head_adapt=[];body=[];opposite=[];head_probe_weights=[]
     width=np.linalg.norm(s[:,J['LeftArm']]-s[:,J['RightArm']],axis=-1)
     hipwidth=np.linalg.norm(s[:,J['LeftLeg']]-s[:,J['RightLeg']],axis=-1)
     # Samples along the forearm make wiping with the forearm representable too.
@@ -99,9 +101,13 @@ def extract(s,fps,P):
         signed=(np.linalg.norm(loc,axis=-1)-1)*rh[:,None]
         cell=np.linalg.norm(finger-wrist,axis=-1)/8
         mix=np.exp(-(signed-signed.min(-1,keepdims=True))/np.maximum(cell[:,None],1e-9));mix/=mix.sum(-1,keepdims=True)
+        head_probe_weights.append(np.stack([mix[:,:len(ft)]@(1-ft),mix[:,:len(ft)]@ft+mix[:,len(ft):]@(1-ht),mix[:,len(ft):]@ht],-1))
         # One closest-region relation, not a demand that a straight forearm follow a sphere.
         local=np.sum(loc*mix[:,:,None],axis=1);gap=np.sum(np.maximum(0,signed)*mix,axis=1)
-        t=mix@beta;band=arm*.18;weight=(band/(band+gap))**4
+        t=mix@beta;band=arm*.18;old_weight=(band/(band+gap))**4
+        hand_length=np.linalg.norm(finger-wrist,axis=-1);surface=np.exp(-(gap/np.maximum(hand_length*P['head_chart']['skin_hand_fraction'],1e-6))**2)
+        weight=surface*old_weight+(1-surface)*np.exp(-(gap/(arm*P['head_chart']['near_arm_fraction']))**4)
+        head_adapt.append(1-surface)
         # Anatomical latitude, not radial enlargement of a skull-axis ellipsoid.
         # Eye/jaw heights are observed in each source; the same chart is used for all poses.
         eye_y=np.einsum('ni,ni->n',eye-hc,SF[:,:,1])/rh
@@ -109,7 +115,8 @@ def extract(s,fps,P):
         chin_y=jaw_y-np.linalg.norm(eye-s[:,J['Jaw']],axis=-1)/rh
         latitude=np.empty(n)
         for i in range(n):
-            anchors=np.array([chin_y[i],jaw_y[i],eye_y[i],1.])
+            mouth_y=jaw_y[i]*.65+eye_y[i]*.35
+            anchors=np.array([chin_y[i],jaw_y[i],mouth_y,eye_y[i],1.])
             assert np.all(np.diff(anchors)>0),('Invalid source face chart',i,anchors)
             # Project to the anatomical surface, whose chin/crown extent differs
             # from the skull-bone ellipsoid. Radial departure is clearance,
@@ -119,12 +126,16 @@ def extract(s,fps,P):
             surface_y=middle+normal[1]*extent
             # Interpolate angular latitude with zero slope at the poles. The
             # old sqrt(1-y*y) chart had an infinite derivative at the chin.
-            angles=np.arcsin([-1.,-.35,.1,1.]);curve=PchipInterpolator(anchors,angles)
+            angles=np.arcsin([-1.,-.35,-.20,.1,1.]);curve=PchipInterpolator(anchors,angles)
             slopes=curve.derivative()(anchors);slopes[[0,-1]]=0
             latitude[i]=CubicHermiteSpline(anchors,angles,slopes)(np.clip(surface_y,anchors[0],1.))
         horizontal=unit(local[:,[0,2]]);radius=np.cos(latitude)
         mapped=np.stack([horizontal[:,0]*radius,np.sin(latitude),horizontal[:,1]*radius],-1)
-        target=mapped*(P['lengths']['head_radius']+P['line_radius']+gap*scale)[:,None]
+        from anatomical_face_chart import anatomical_goal
+        closest=np.sum(probes*mix[:,:,None],axis=1)
+        control=elbows[:,side]*(1-t[:,None])+palms[:,side]*t[:,None]
+        contact_goal=mapped*(P['lengths']['head_radius']+P['line_radius']+gap*scale)[:,None]
+        target=anatomical_goal(s,closest,SF,hc,rh,front,gap,P,side,control,contact_goal)
         head.append((side,t,target,weight))
         pt=palms[:,side]
         # Closest torso and both thighs. Source projected coordinates are anatomical charts.
@@ -170,14 +181,25 @@ def extract(s,fps,P):
     motion_reference[:,[8,13]]=centered[:,[J['LeftToeEnd'],J['RightToeEnd']]]*scale
     # Seat/body support cannot be observed as furniture from joint-only files.
     # Preserve horizontal root travel and foot relations; leg geometry determines height.
-    return dict(TD=TD,base=q,motion_reference=motion_reference,preferred=preferred,F=F,HF=HF,dirs=np.stack(dirs,1),relations=np.stack(relations,1),head=head,body=body,opposite=opposite,pair_delta=pair_delta,pairweight=pairweight,footgoal=footgoal,support_ids=support_ids,support_goal=support_goal,support_weight=support_weight,floor=floor,scale=scale)
+    return dict(head_probe_weights=head_probe_weights,head_adapt=np.stack(head_adapt,1),TD=TD,base=q,motion_reference=motion_reference,preferred=preferred,F=F,HF=HF,dirs=np.stack(dirs,1),relations=np.stack(relations,1),head=head,body=body,opposite=opposite,pair_delta=pair_delta,pairweight=pairweight,footgoal=footgoal,support_ids=support_ids,support_goal=support_goal,support_weight=support_weight,floor=floor,scale=scale)
 
-def map_motion(s,fps,P):
-    r=extract(s,fps,P);w=P['weights'];L=P['lengths'];n=len(s);base=tensor(r['base']);raw=base[:,0].clone().requires_grad_(True)
+def map_motion(s,fps,P,head_features=None,options=None):
+    import optional_geometry as optional
+    opt=optional.options(options);enabled=opt['hands']!='off' or opt['back']!='off'
+    if enabled:optional.validate_input(s,P,opt)
+    r=extract(s,fps,P);r['fps']=fps
+    g=optional.prepare(s,r,P,opt) if enabled else None
+    import head_features as observed_head
+    observed_head.prepare(r,head_features,len(s))
+    w=P['weights'];L=P['lengths'];n=len(s);base=tensor(r['base']);raw=base[:,0].clone().requires_grad_(True)
     F=tensor(r['F']);TD=tensor(r['TD']);HF=tensor(r['HF']);pref=tensor(r['preferred']);direction=tensor(r['dirs']);relations=tensor(r['relations']);footgoal=tensor(r['footgoal']);pair=tensor(r['pair_delta']);pw=tensor(r['pairweight'])
     rotations=torch.zeros((n,4,3),dtype=DTYPE,requires_grad=True)
     extensions=torch.zeros((n,len(EDGES)),dtype=DTYPE,requires_grad=True)
     foot_rotations=torch.zeros((n,2,3),dtype=DTYPE,requires_grad=True)
+    elbow_rotations=torch.zeros((n,2,3),dtype=DTYPE,requires_grad=True)
+    # Hands-enabled only: a soft wrist turn away from the source palm direction,
+    # so a palm resting on the (larger) drawn head can stay on its surface.
+    wrist_rotations=torch.zeros((n,2,3),dtype=DTYPE,requires_grad=True)
     foot_directions=tensor(unit(r['base'][:,[8,13]]-r['base'][:,[7,12]]))
     heads=[(side,tensor(t)[:,None],tensor(dst),tensor(weight)) for side,t,dst,weight in r['head']]
     bodies=[(side,a,b,tensor(t),tensor(off),tensor(weight)) for side,a,b,t,off,weight in r['body']]
@@ -192,6 +214,12 @@ def map_motion(s,fps,P):
         neck=N+TD*sizes[:,1,None]
         head=neck+HF[:,:,1]*R
         points=[H,N,neck,head,*[base[:,k] for k in range(4,14)]]
+        if enabled:
+            points += [H for _ in range(len(g['names'])-14)]
+            optional.torso(points,H,sizes[:,0],g)
+            points[2]=points[1]+TD*sizes[:,1,None]
+            points[3]=points[2]+HF[:,:,1]*R
+            for h in g['hands'].values():points[h['shoulder']]=points[1]+h['shoulder_dir']*h['shoulder_len']
         for li,(root,k,e,*_) in enumerate(LIMBS):
             # One quaternion rotates BOTH source directions. Independent
             # bounded relative length adjustments reconcile nearby relations.
@@ -199,8 +227,15 @@ def map_motion(s,fps,P):
             cv=torch.cross(rv.expand_as(v),v,dim=-1)
             rotated=v+2/(1+(rv*rv).sum(-1,keepdim=True))*(cv+torch.cross(rv.expand_as(v),cv,dim=-1))
             ix=[3,8,5,10][li]
-            points[k]=points[root]+rotated[:,0]*sizes[:,ix,None]
-            points[e]=points[k]+rotated[:,1]*sizes[:,ix+1,None]
+            start=points[g['hands'][li]['shoulder']] if enabled and li in g['hands'] else points[root]
+            points[k]=start+rotated[:,0]*sizes[:,ix,None]
+            lower=rotated[:,1]
+            if li<2:
+                ev=elbow_rotations[:,li]*tensor(r['head_adapt'][:,li])[:,None];cv=torch.cross(ev,lower,dim=-1)
+                lower=lower+2/(1+(ev*ev).sum(-1,keepdim=True))*(cv+torch.cross(ev,cv,dim=-1))
+            points[e]=points[k]+lower*sizes[:,ix+1,None]
+            if enabled and li in g['hands']:
+                optional.hand(points,li,lower,rotations[:,li],ev,sizes[:,ix+1],g,wrist_rotations[:,li])
         rv=foot_rotations;v=foot_directions;cv=torch.cross(rv,v,dim=-1)
         feet=v+2/(1+(rv*rv).sum(-1,keepdim=True))*(cv+torch.cross(rv,cv,dim=-1))
         for side,(ankle,toe,ix) in enumerate([(7,8,7),(12,13,12)]):
@@ -209,12 +244,18 @@ def map_motion(s,fps,P):
     def objective():
         q=posed()
         bones=q[:,ej]-q[:,ei];lens=length(bones);total=w['length']*sq((lens-pref)/pref)
+        if enabled:
+            lens=optional.lengths(q,lens,g);total=w['length']*sq((lens-pref)/pref)
+        total+=w.get('elbow_adapt',10.0)*sq(elbow_rotations)
+        if enabled and g['hands']:total+=P['optional_geometry']['wrist_adapt']*sq(wrist_rotations)
         total+=w['root']*sq((q[:,0,[0,2]]-base[:,0,[0,2]])/leg)
         total+=w['torso']*sq(units(q[:,1]-q[:,0])-TD)
         total+=w['torso']*sq(units(q[:,2]-q[:,1])-TD)
         total+=w['torso']*sq((q[:,3]-q[:,2])/R-HF[:,:,1])
         for li,(root,k,e,*_) in enumerate(LIMBS):
-            u=units(q[:,k]-q[:,root]);v=units(q[:,e]-q[:,k])
+            endpoint=g['hands'][li]['wrist'] if enabled and li in g['hands'] else e
+            start=q[:,g['hands'][li]['shoulder']] if enabled and li in g['hands'] else q[:,root]
+            u=units(q[:,k]-start);v=units(q[:,endpoint]-q[:,k])
             rel=torch.cat([(u*v).sum(-1,keepdim=True),torch.einsum('nji,nj->ni',F,torch.cross(u,v,dim=-1))],-1)
             total+=w['joint_relation']*sq(rel-relations[:,li])
             total+=w['direction']*(sq(u-direction[:,li,0])+sq(v-direction[:,li,1]))
@@ -233,6 +274,7 @@ def map_motion(s,fps,P):
         total+=w['nonpenetration']*sq(torch.relu(R-q[:,3,1])/leg)
         for side,t,dst,weight in heads:
             e,h=(4,5) if side==0 else (9,10);pt=q[:,e]*(1-t)+q[:,h]*t
+            if enabled:pt=optional.head_point(q,side,t,r)
             goal=q[:,3]+torch.einsum('nij,nj->ni',HF,dst)
             total+=w['head_contact']*sq((pt-goal)/arm*torch.sqrt(weight[:,None]))
         for side,a,b,t,off,weight in bodies:
@@ -240,21 +282,26 @@ def map_motion(s,fps,P):
             total+=w['body_contact']*sq((q[:,h]-goal)/arm*torch.sqrt(weight[:,None]))
         for side,other,t,off,weight in opp:
             h=5 if side==0 else 10;e=9 if other==1 else 4
-            goal=q[:,1]*(1-t[:,None])+q[:,e]*t[:,None]+off
+            top=q[:,g['hands'][other]['shoulder']] if enabled and other in g['hands'] else q[:,1]
+            goal=top*(1-t[:,None])+q[:,e]*t[:,None]+off
             total+=w['body_contact']*sq((q[:,h]-goal)/arm*torch.sqrt(weight[:,None]))
         total+=w['pair_contact']*sq((q[:,5]-q[:,10]-pair)/arm*torch.sqrt(pw[:,None]))
         # Penalize actual line/head intersection continuously, without selecting alternative poses.
-        for a,b in [(1,4),(4,5),(1,9),(9,10)]:
+        collision=optional.collision_edges(g,P) if enabled else [(a,b,line) for a,b in [(1,4),(4,5),(1,9),(9,10)]]
+        for a,b,radius in collision:
             v=q[:,b]-q[:,a];t=torch.clamp(((q[:,3]-q[:,a])*v).sum(-1)/(v*v).sum(-1).clamp_min(1e-9),0,1)
-            dist=length(q[:,a]+t[:,None]*v-q[:,3]);total+=w['collision']*sq(torch.relu(R+line-dist)/arm)
+            dist=length(q[:,a]+t[:,None]*v-q[:,3]);total+=w['collision']*sq(torch.relu(R+radius-dist)/arm)
+        if enabled:total+=optional.extra_loss(q,r,P)
         correction=(q-motion_reference)/leg
         if n>1:total+=w['temporal_velocity']*sq(torch.diff(correction,dim=0)*dt)
         if n>2:total+=w['temporal_acceleration']*sq(torch.diff(correction,n=2,dim=0)*dt*dt)
-        return total/n
+        return (total+observed_head.loss(q,r,P))/n
     # Explicit bounds keep a saturated length free to move BACK into the box.
     # tanh bounds can strand neighbouring frames on opposite saturated sides,
     # manufacturing a hand jerk despite smooth goals and an acceleration cost.
-    variables=[raw,rotations,extensions,foot_rotations]
+    variables=[raw,rotations,extensions,foot_rotations,elbow_rotations]
+    if enabled and g['hands']:variables.append(wrist_rotations)
+    if r['head_features']:variables.append(r['feature_wrists'])
     counts=[v.numel() for v in variables];starts=np.r_[0,np.cumsum(counts)]
     x0=np.concatenate([np.asarray(v.detach().tolist()).ravel() for v in variables])
     limits=np.full((len(x0),2),[-np.inf,np.inf]);cap=P['max_length_adjustment']
@@ -272,4 +319,5 @@ def map_motion(s,fps,P):
     solved=minimize(evaluate,x0,jac=True,method='L-BFGS-B',bounds=limits,options=dict(maxiter=P['iterations'],maxcor=12,ftol=1e-10,gtol=1e-7,maxls=40,maxfun=P['iterations']*3))
     assign(solved.x)
     result=np.asarray(posed().detach().tolist());assert np.isfinite(result).all()
+    r['head_feature_transforms']=observed_head.exported(result,r)
     return result,dict(source_floor=r['floor'],scale=r['scale'],initial_loss=initial,final_loss=float(objective().detach()),evaluations=int(solved.nfev),configured_iterations=P['iterations'],iterations_taken=int(solved.nit),solver='L-BFGS-B explicit relative bounds',solver_success=bool(solved.success),solver_message=str(solved.message)),r

@@ -29,9 +29,27 @@
     "temporal_velocity": 1.5,
     "temporal_acceleration": 100.0,
     "collision": 60.0,
-    "nonpenetration": 2000.0
+    "nonpenetration": 2000.0,
+    "elbow_adapt": 2.0
   },
   "iterations": 6000,
   "learning_rate": 0.012,
-  "torso_line_factor": 1.15
+  "torso_line_factor": 1.15,
+  "head_chart": {
+    "near_arm_fraction": 0.3,
+    "skin_hand_fraction": 0.6,
+    "patch_radius_fraction": 0.8
+  },
+  "optional_geometry": {
+    "palm_length": 0.16,
+    "palm_anchor_fraction": 0.5,
+    "back_curvature": 1.0,
+    "wrist_adapt": 10.0
+  },
+  "head_features": {
+    "feature": 320.0,
+    "clearance": 2000.0,
+    "wrist_preference": 2.0,
+    "wrist_acceleration": 80.0
+  }
 }

@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>动作导入 · v10 映射</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.5 system-ui, "Microsoft YaHei", sans-serif; background: #f4f4f2; color: #222; display: flex; height: 100vh; }
+  #side { width: 300px; padding: 14px; border-right: 1px solid #ddd; overflow-y: auto; background: #fff; }
+  #main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+  h2 { font-size: 15px; margin: 14px 0 6px; }
+  h2:first-child { margin-top: 0; }
+  #drop { border: 2px dashed #bbb; border-radius: 8px; padding: 18px 10px; text-align: center; color: #666; cursor: pointer; }
+  #drop.over { border-color: #333; color: #333; background: #f0f0f0; }
+  label { display: block; margin-top: 8px; color: #444; }
+  input[type=number], input[type=text] { width: 100%; padding: 4px 6px; border: 1px solid #ccc; border-radius: 4px; font: inherit; }
+  .hint { color: #888; font-size: 12px; }
+  .row { padding: 6px 8px; border-radius: 6px; margin-bottom: 4px; background: #f6f6f6; }
+  .row.clip { cursor: pointer; }
+  .row.clip:hover { background: #eaeaea; }
+  .row.clip.on { background: #222; color: #fff; }
+  .row .k { font-size: 12px; color: #888; }
+  .row.clip.on .k { color: #bbb; }
+  .err { color: #b00; white-space: pre-wrap; font-size: 12px; }
+  #views { flex: 1; display: flex; min-height: 0; }
+  .view { flex: 1; position: relative; min-width: 0; }
+  .view canvas { width: 100%; height: 100%; display: block; cursor: grab; }
+  .view .cap { position: absolute; left: 10px; top: 8px; color: #666; pointer-events: none; }
+  select { max-width:100%; font:inherit; padding:4px; }
+  #saveVersion { margin-top:10px; padding:6px 10px; }
+  #bar { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-top: 1px solid #ddd; background: #fff; flex-wrap: wrap; }
+  #bar button { font: inherit; padding: 3px 10px; border: 1px solid #bbb; background: #fff; border-radius: 4px; cursor: pointer; }
+  #bar button.on { background: #222; color: #fff; border-color: #222; }
+  #frame { flex: 1; min-width: 200px; }
+  #info { padding: 4px 12px 8px; color: #666; font-size: 12px; background: #fff; }
+</style>
+</head>
+<body>
+<div id="side">
+  <h2>导入</h2>
+  <div id="drop">拖文件到这里，或点这里选<br><span class="hint">.npz（Kimodo）· .fbx（Mixamo）· .bvh（BONES-SEED）<br>可以一次多个</span></div>
+  <input id="file" type="file" multiple accept=".npz,.fbx,.bvh" hidden>
+  <label>Kimodo 帧率 <span class="hint">（npz 里没存；FBX、BVH 用文件自带的）</span><input id="fps" type="number" value="30" min="1"></label>
+  <label>生成用的文字 <span class="hint">（可空，只记下来）</span><input id="text" type="text"></label>
+  <label>手部 <select id="hands"><option value="off">关闭</option><option value="left">左手</option><option value="right">右手</option><option value="both">双手</option></select></label>
+  <label>背部 <select id="back"><option value="off">关闭</option><option value="segmented">三段背线</option></select></label>
+  <label>另存版本名 <input id="versionName" type="text" placeholder="留空自动命名"></label>
+  <button id="saveVersion" disabled>当前源 → 按所选开关另存</button>
+  <label>并排对照 <select id="compare"><option value="">无</option></select></label>
+  <h2>处理中</h2>
+  <div id="jobs"><span class="hint">没有</span></div>
+  <h2>已生成</h2>
+  <div id="clips"><span class="hint">没有</span></div>
+</div>
+<div id="main">
+  <div id="views">
+    <div class="view"><canvas id="cs"></canvas><div class="cap">原骨架</div></div>
+    <div class="view"><canvas id="ct"></canvas><div class="cap" id="targetCap">火柴人（v10 映射）</div></div>
+    <div class="view" id="compareView" hidden><canvas id="cc"></canvas><div class="cap" id="compareCap"></div></div>
+  </div>
+  <div id="bar">
+    <button id="play">暂停</button>
+    <input id="frame" type="range" min="0" max="0" value="0">
+    <span id="fno">0 / 0</span>
+    <span>速度</span>
+    <button data-speed="0.25">¼</button><button data-speed="0.5">½</button><button data-speed="1" class="on">1</button>
+    <span>视角</span>
+    <button data-view="front">正面</button><button data-view="side">侧面</button><button data-view="oblique">斜</button><button data-view="top">俯</button>
+    <label style="margin:0"><input id="follow" type="checkbox" checked> 跟着人走</label>
+  </div>
+  <div id="info">拖动画面转视角，滚轮缩放。</div>
+</div>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+let clip = null, frame = 0, playing = true, speed = 1, clock = 0, last = performance.now();
+let comparison = null, clipRows = [];
+const cam = { yaw: 0, pitch: 0.12, zoom: 1 };
+
+// ---------- upload ----------
+const drop = $('drop'), fileInput = $('file');
+drop.onclick = () => fileInput.click();
+fileInput.onchange = () => { upload([...fileInput.files]); fileInput.value = ''; };
+drop.ondragover = e => { e.preventDefault(); drop.classList.add('over'); };
+drop.ondragleave = () => drop.classList.remove('over');
+drop.ondrop = e => { e.preventDefault(); drop.classList.remove('over'); upload([...e.dataTransfer.files]); };
+
+async function upload(files) {
+  for (const f of files) {
+    const q = new URLSearchParams({ filename: f.name, fps: $('fps').value, text: $('text').value, hands:$('hands').value, back:$('back').value });
+    const r = await fetch('/upload?' + q, { method: 'POST', body: f });
+    const d = await r.json();
+    if (!r.ok) alert(d.error);
+  }
+  pollJobs();
+}
+
+let pollTimer = null, knownDone = new Set();
+async function pollJobs() {
+  clearTimeout(pollTimer);
+  const rows = await (await fetch('/jobs')).json();
+  const box = $('jobs');
+  box.innerHTML = rows.length ? '' : '<span class="hint">没有</span>';
+  let active = false, newDone = null;
+  for (const j of rows.slice().reverse()) {
+    const div = document.createElement('div'); div.className = 'row';
+    div.innerHTML = `<div>${esc(j.name)}</div><div class="k">${esc(j.kind)} · ${esc(j.state)} · ${j.elapsed}s</div>` +
+      (j.error ? `<div class="err">${esc(j.error)}</div>` : '');
+    box.appendChild(div);
+    if (j.state !== '完成' && j.state !== '失败') active = true;
+    if (j.state === '完成' && !knownDone.has(j.id)) { knownDone.add(j.id); newDone = j.name; }
+  }
+  if (newDone) { await loadClips(); openClip(newDone); }
+  if (active) pollTimer = setTimeout(pollJobs, 1000);
+}
+
+async function loadClips() {
+  const rows = await (await fetch('/clips')).json();
+  clipRows=rows;
+  const previous=$('compare').value;
+  $('compare').innerHTML='<option value="">无</option>'+rows.map(c=>`<option value="${esc(c.name)}">${esc(c.name)}</option>`).join('');
+  $('compare').value=previous;
+  const box = $('clips');
+  box.innerHTML = rows.length ? '' : '<span class="hint">没有</span>';
+  for (const c of rows) {
+    const div = document.createElement('div'); div.className = 'row clip'; div.dataset.name = c.name;
+    div.innerHTML = `<div>${esc(c.name)}</div><div class="k">${esc(c.kind)} · ${c.frames} 帧 · ${c.fps} fps</div>`;
+    div.onclick = () => openClip(c.name);
+    if (clip && clip.name === c.name) div.classList.add('on');
+    box.appendChild(div);
+  }
+}
+
+async function openClip(name) {
+  const r = await fetch('/preview/' + encodeURIComponent(name));
+  if (!r.ok) return alert('读不到 ' + name);
+  clip = await r.json();
+  location.hash=encodeURIComponent(name);
+  const opt=clip.options || {hands:'off',back:'off'};
+  $('hands').value=opt.hands; $('back').value=opt.back;
+  $('saveVersion').disabled=false;
+  $('targetCap').textContent=clip.name+' · '+opt.hands+' / '+opt.back;
+  const original=clipRows.find(c=>c.name!==name && (c.source_clip||c.name)===(clip.source_clip||clip.name) && (c.options?.hands||'off')==='off' && (c.options?.back||'off')==='off');
+  $('compare').value=original ? original.name : '';
+  await openComparison();
+  frame = 0; clock = 0;
+  $('frame').max = clip.frames - 1;
+  setView('front');
+  for (const d of document.querySelectorAll('.row.clip')) d.classList.toggle('on', d.dataset.name === name);
+  const s = clip.solver;
+  $('info').textContent = `${clip.name} · ${clip.kind} · ${clip.frames} 帧 · ${clip.fps} fps` +
+    (clip.text ? ` · “${clip.text}”` : '') +
+    ` · 求解 ${s.iterations}/${s.limit} 次` + (s.success ? '' : `（没收敛：${s.message}）`) +
+    ' · 拖动转视角，滚轮缩放';
+}
+
+async function openComparison() {
+  comparison=null;
+  if ($('compare').value) {
+    const data=await (await fetch('/preview/'+encodeURIComponent($('compare').value))).json();
+    if (clip && (data.frames!==clip.frames || data.fps!==clip.fps || (data.source_clip||data.name)!==(clip.source_clip||clip.name))) {
+      $('compare').value=''; $('compareView').hidden=true; return alert('并排对照请选择同源、同帧率和同帧数的版本');
+    }
+    comparison=data;
+  }
+  $('compareView').hidden=!comparison;
+  $('compareCap').textContent=comparison ? comparison.name : '';
+}
+$('compare').onchange=openComparison;
+$('saveVersion').onclick=async()=>{
+  if (!clip) return;
+  const r=await fetch('/variant',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({source:clip.name,name:$('versionName').value,options:{hands:$('hands').value,back:$('back').value}})});
+  const data=await r.json(); if (!r.ok) return alert(data.error);
+  pollJobs();
+};
+
+function esc(s) { return String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
+
+// ---------- controls ----------
+$('play').onclick = () => { playing = !playing; $('play').textContent = playing ? '暂停' : '播放'; };
+$('frame').oninput = e => { frame = +e.target.value; clock = frame / (clip ? clip.fps : 30); playing = false; $('play').textContent = '播放'; };
+for (const b of document.querySelectorAll('[data-speed]')) b.onclick = () => {
+  speed = +b.dataset.speed; document.querySelectorAll('[data-speed]').forEach(x => x.classList.toggle('on', x === b));
+};
+for (const b of document.querySelectorAll('[data-view]')) b.onclick = () => setView(b.dataset.view);
+function setView(v) {
+  // Front = camera on the side the source body faces (frame 0).
+  const f = clip ? clip.facing : [0, 1];
+  const front = Math.atan2(f[0], f[1]);
+  const table = { front: [0, 0.12], side: [Math.PI / 2, 0.12], oblique: [Math.PI / 4, 0.45], top: [0, 1.25] };
+  cam.yaw = front + table[v][0]; cam.pitch = table[v][1];
+}
+for (const c of [$('cs'), $('ct'), $('cc')]) {
+  let drag = null;
+  c.onpointerdown = e => { drag = [e.clientX, e.clientY]; c.setPointerCapture(e.pointerId); c.style.cursor = 'grabbing'; };
+  c.onpointermove = e => {
+    if (!drag) return;
+    cam.yaw -= (e.clientX - drag[0]) * 0.01;
+    cam.pitch = Math.max(-0.3, Math.min(1.5, cam.pitch + (e.clientY - drag[1]) * 0.01));
+    drag = [e.clientX, e.clientY];
+  };
+  c.onpointerup = () => { drag = null; c.style.cursor = 'grab'; };
+  c.onwheel = e => { e.preventDefault(); cam.zoom = Math.max(0.3, Math.min(5, cam.zoom * Math.exp(-e.deltaY * 0.001))); };
+}
+
+// ---------- drawing ----------
+function projector(canvas, center) {
+  const w = canvas.width, h = canvas.height, s = cam.zoom * h / 2.6;
+  const cy = Math.cos(cam.yaw), sy = Math.sin(cam.yaw), cp = Math.cos(cam.pitch), sp = Math.sin(cam.pitch);
+  return p => {
+    const x = p[0] - center[0], y = p[1] - 0.9, z = p[2] - center[2];
+    // camera direction d = (sin yaw, 0, cos yaw); screen right = (cos yaw, 0, -sin yaw)
+    const xr = x * cy - z * sy, zr = x * sy + z * cy;
+    const yv = y * cp - zr * sp, depth = zr * cp + y * sp;
+    return [w / 2 + xr * s, h / 2 - yv * s, depth, s];
+  };
+}
+function fit(canvas) {
+  const r = canvas.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+  const W = Math.round(r.width * dpr), H = Math.round(r.height * dpr);
+  if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; }
+  const g = canvas.getContext('2d'); g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, W, H); return g;
+}
+function grid(g, P, center) {
+  const step = 0.5, R = 4;
+  const x0 = Math.floor((center[0] - R) / step) * step, z0 = Math.floor((center[2] - R) / step) * step;
+  g.strokeStyle = '#dcdcd8'; g.lineWidth = 1;
+  for (let i = 0; i <= 2 * R / step + 1; i++) {
+    const x = x0 + i * step, z = z0 + i * step;
+    line(g, P([x, 0, z0]), P([x, 0, z0 + 2 * R + step]));
+    line(g, P([x0, 0, z]), P([x0 + 2 * R + step, 0, z]));
+  }
+}
+function line(g, a, b) { g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.stroke(); }
+function rootAt(f) {
+  const hip = clip.target[f][0];
+  return $('follow').checked ? hip : clip.target[0][0];
+}
+function drawSource(g, canvas) {
+  const pts = clip.source[frame], center = rootAt(frame), P = projector(canvas, center);
+  grid(g, P, center);
+  const names = clip.source_names, proj = pts.map(P);
+  const bones = clip.source_bones.map(([a, b]) => ({ a, b, d: (proj[a][2] + proj[b][2]) / 2 })).sort((x, y) => x.d - y.d);
+  g.lineCap = 'round'; g.lineWidth = Math.max(2, proj[0][3] * 0.025);
+  for (const { a, b } of bones) {
+    const right = names[b].startsWith('Right');
+    g.strokeStyle = right ? '#c0504d' : names[b].startsWith('Left') ? '#4f81bd' : '#555';
+    line(g, proj[a], proj[b]);
+  }
+  g.fillStyle = '#333';
+  for (const p of proj) { g.beginPath(); g.arc(p[0], p[1], Math.max(2, p[3] * 0.012), 0, 7); g.fill(); }
+}
+function drawTarget(g, canvas, data=clip) {
+  const pts = data.target[frame], center = rootAt(frame), P = projector(canvas, center);
+  grid(g, P, center);
+  const proj = pts.map(P), s = proj[0][3];
+  const items = data.target_edges.map(([a, b],i) => ({ a, b, style:data.target_edge_styles?.[i], d: (proj[a][2] + proj[b][2]) / 2 }));
+  items.push({ head: true, d: proj[3][2] });
+  items.sort((x, y) => x.d - y.d);
+  g.lineCap = 'round'; g.lineJoin = 'round';
+  for (const it of items) {
+    if (it.head) {
+      g.fillStyle = '#111'; g.beginPath(); g.arc(proj[3][0], proj[3][1], data.head_radius * s, 0, 7); g.fill(); continue;
+    }
+    const torso = it.style ? it.style.role==='torso' : it.a <= 2 && it.b <= 2;
+    // Left limbs: points 4,5 (arm) and 6-8 (leg); right: 9,10 and 11-13.
+    const right = it.style ? it.style.side==='right' : it.b >= 9;
+    g.strokeStyle = torso ? '#111' : right ? '#3a3a3a' : '#111';
+    g.lineWidth = 2 * s * (it.style ? it.style.radius : data.line_radius * (torso ? data.torso_line_factor : 1));
+    line(g, proj[it.a], proj[it.b]);
+  }
+}
+function tick(now) {
+  const dt = (now - last) / 1000; last = now;
+  if (clip) {
+    if (playing) { clock += dt * speed; frame = Math.floor(clock * clip.fps) % clip.frames; $('frame').value = frame; }
+    $('fno').textContent = `${frame} / ${clip.frames - 1}`;
+    drawSource(fit($('cs')), $('cs'));
+    drawTarget(fit($('ct')), $('ct'));
+    if (comparison) drawTarget(fit($('cc')), $('cc'), comparison);
+  } else { fit($('cs')); fit($('ct')); }
+  requestAnimationFrame(tick);
+}
+if (window.EMBEDDED_CLIP) {
+  clip=window.EMBEDDED_CLIP; $('frame').max=clip.frames-1; setView('front');
+  $('side').style.display='none'; $('info').textContent=clip.name+' · '+JSON.stringify(clip.options);
+  $('targetCap').textContent=clip.name;
+} else loadClips().then(async () => {
+  const first = document.querySelector('.row.clip');
+  if (location.hash) openClip(decodeURIComponent(location.hash.slice(1)));
+  else if (first) openClip(first.dataset.name);
+  pollJobs();
+});
+requestAnimationFrame(tick);
+</script>
+</body>
+</html>

@@ -50,8 +50,16 @@ def load(c):
         from bvh_source import bvh
         s,meta,_=bvh(p);fps=meta['playback_fps']
     else:
-        meta=read(p);s=adapted(meta) if kind.startswith('Mixamo') else np.asarray(meta['frames'],float);fps=float(meta['fps'])
-    assert s.shape[1:]==(26,3) and np.isfinite(s).all(),p
+        meta=read(p)
+        try:s=adapted(meta) if kind.startswith('Mixamo') else np.asarray(meta['frames'],float)
+        except KeyError as e:raise ValueError(f'{p}: missing source joint {e.args[0]}') from e
+        fps=float(meta['fps'])
+    if s.ndim!=3 or s.shape[1:]!=(26,3) or len(s)==0:
+        raise ValueError(f'{p}: expected [frames,26,3], got {s.shape}')
+    bad=np.argwhere(~np.isfinite(s))
+    if len(bad):
+        frame,joint,axis=bad[0]
+        raise ValueError(f'{p}: nonfinite {NAMES[joint]}, frame {frame}, axis {axis}')
     # A single rigid transform preserves all relative source geometry and source ground offset.
     origin=s[0,J['Hips']].copy();origin[1]=0;F=basis(s)[0];yaw=np.arctan2(F[0,2],F[2,2]);co,si=np.cos(yaw),np.sin(yaw);R=np.array([[co,0,-si],[0,1,0],[si,0,co]])
     s=(s-origin)@R.T
